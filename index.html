@@ -153,6 +153,7 @@
 
   /* ---------- стоимость ---------- */
   .price-card { padding: 16px; margin-bottom: 16px; }
+  .price-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .price-grid { display: grid; gap: 4px; }
   .price-row {
     display: grid; grid-template-columns: minmax(0, 1fr) 100px 160px 130px;
@@ -378,7 +379,10 @@
   <section class="card price-card" id="priceCard" hidden>
     <div class="card-head">
       <h2>Стоимость работы</h2>
-      <button id="priceClose" class="btn btn-ghost btn-sm" type="button">Скрыть</button>
+      <div class="price-actions">
+        <button id="exportXlsx" class="btn btn-sm" type="button">Смета в Excel</button>
+        <button id="priceClose" class="btn btn-ghost btn-sm" type="button">Скрыть</button>
+      </div>
     </div>
     <div class="price-grid" id="priceRows"></div>
     <div class="price-total"><span>Итого</span><span id="priceTotal">0 ₽</span></div>
@@ -1788,6 +1792,221 @@
     activeOrderId = null;
     saveState();
     renderAll();
+  });
+
+  /* ==================== смета в Excel (.xlsx) ==================== */
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  // Простейший ZIP (без сжатия) — формат .xlsx это ZIP с XML-файлами
+  function zipStore(entries) {
+    const enc = new TextEncoder();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    entries.forEach(entry => {
+      const name = enc.encode(entry.name);
+      const data = enc.encode(entry.text);
+      const crc = crc32(data);
+
+      const local = new Uint8Array(30 + name.length);
+      const lv = new DataView(local.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(8, 0, true);       // без сжатия
+      lv.setUint16(12, 0x21, true);   // дата 1980-01-01
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, data.length, true);
+      lv.setUint32(22, data.length, true);
+      lv.setUint16(26, name.length, true);
+      local.set(name, 30);
+      parts.push(local, data);
+
+      const cen = new Uint8Array(46 + name.length);
+      const cv = new DataView(cen.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(14, 0x21, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true);
+      cv.setUint16(28, name.length, true);
+      cv.setUint32(42, offset, true);
+      cen.set(name, 46);
+      central.push(cen);
+      offset += local.length + data.length;
+    });
+    const centralSize = central.reduce((s, c) => s + c.length, 0);
+    const end = new Uint8Array(22);
+    const ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+
+  function xmlEscape(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+  }
+  function colName(i) {
+    let s = '';
+    i += 1;
+    while (i > 0) {
+      const m = (i - 1) % 26;
+      s = String.fromCharCode(65 + m) + s;
+      i = Math.floor((i - 1) / 26);
+    }
+    return s;
+  }
+  function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+  function cellXml(ref, cell) {
+    if (!cell) return '';
+    const st = cell.st || 0;
+    if (typeof cell.n === 'number') {
+      return '<c r="' + ref + '" s="' + st + '"><v>' + cell.n + '</v></c>';
+    }
+    return '<c r="' + ref + '" s="' + st + '" t="inlineStr"><is><t xml:space="preserve">' + xmlEscape(cell.t || '') + '</t></is></c>';
+  }
+
+  function buildSheetXml(rows) {
+    const sheetRows = rows.map((cells, ri) => {
+      const rn = ri + 1;
+      const inner = cells.map((c, ci) => cellXml(colName(ci) + rn, c)).join('');
+      return '<row r="' + rn + '">' + inner + '</row>';
+    }).join('');
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<cols>' +
+        '<col min="1" max="1" width="44" customWidth="1"/>' +
+        '<col min="2" max="2" width="12" customWidth="1"/>' +
+        '<col min="3" max="3" width="7" customWidth="1"/>' +
+        '<col min="4" max="4" width="13" customWidth="1"/>' +
+        '<col min="5" max="5" width="15" customWidth="1"/>' +
+        '<col min="6" max="6" width="16" customWidth="1"/>' +
+      '</cols>' +
+      '<sheetData>' + sheetRows + '</sheetData></worksheet>';
+  }
+
+  const XLSX_TYPES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    '</Types>';
+
+  const XLSX_ROOT_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+    '</Relationships>';
+
+  const XLSX_WORKBOOK = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheets><sheet name="Смета" sheetId="1" r:id="rId1"/></sheets></workbook>';
+
+  const XLSX_WB_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '</Relationships>';
+
+  const XLSX_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="4">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+    '<xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>' +
+    '</cellXfs></styleSheet>';
+
+  function exportOrderExcel(order) {
+    const s = orderSummary(order);
+    const qty = {
+      canvas: s.area, insert: s.perim, baguette: s.perim,
+      lamp: s.lamps, lampInstall: s.lamps, corners: s.extraCorners,
+    };
+    const rows = [];
+    const head = t => ({ t, st: 1 });
+    rows.push([head('Смета на натяжной потолок')]);
+    rows.push([{ t: 'Заказ: ' + order.name }]);
+    rows.push([{ t: 'Дата: ' + new Date().toLocaleDateString('ru-RU') }]);
+    rows.push([]);
+    rows.push([head('Позиция'), head('Кол-во'), head('Ед.'), head('Цена, ₽'), head('Сумма, ₽')]);
+    let subtotal = 0;
+    PRICE_POSITIONS.forEach(p => {
+      const price = order.prices[p.key] || 0;
+      const sum = qty[p.key] * price;
+      subtotal += sum;
+      rows.push([
+        { t: p.name },
+        { n: round2(qty[p.key]), st: 2 },
+        { t: p.unit },
+        { n: round2(price), st: 2 },
+        { n: round2(sum), st: 2 },
+      ]);
+    });
+    const disc = discountAmount(order, subtotal);
+    rows.push([{ t: 'Скидка' }, null, null, null, { n: -round2(disc), st: 2 }]);
+    rows.push([head('Итого'), null, null, null, { n: round2(subtotal - disc), st: 3 }]);
+    rows.push([]);
+    rows.push([head('Помещения')]);
+    rows.push([head('Название'), head('Тип'), head('Площадь, м²'), head('Периметр, м'), head('Светильники, шт'), head('Углы сверх 4')]);
+    order.rooms.forEach(r => {
+      const g = roomGeometry(r);
+      rows.push([
+        { t: r.name },
+        { t: r.type === 'rect' ? 'Прямоугольник' : 'Контур' },
+        { n: round2(g.area), st: 2 },
+        { n: round2(g.perim), st: 2 },
+        { n: r.lamps || 0 },
+        { n: Math.max(0, roomCorners(r) - 4) },
+      ]);
+    });
+
+    const blob = zipStore([
+      { name: '[Content_Types].xml', text: XLSX_TYPES },
+      { name: '_rels/.rels', text: XLSX_ROOT_RELS },
+      { name: 'xl/workbook.xml', text: XLSX_WORKBOOK },
+      { name: 'xl/_rels/workbook.xml.rels', text: XLSX_WB_RELS },
+      { name: 'xl/styles.xml', text: XLSX_STYLES },
+      { name: 'xl/worksheets/sheet1.xml', text: buildSheetXml(rows) },
+    ]);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'smeta-' + safeFileName(order.name) + '.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  $('exportXlsx').addEventListener('click', () => {
+    const order = activeOrder();
+    if (!order) return;
+    exportOrderExcel(order);
   });
 
   $('orderName').addEventListener('input', e => {
