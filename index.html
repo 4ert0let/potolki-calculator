@@ -268,7 +268,7 @@
 
   /* ---------- поля ---------- */
   .controls-col { display: grid; gap: 16px; align-content: start; }
-  .lamps-field { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .lamps-field { padding-top: 14px; border-top: 1px solid var(--line); }
   .panel { display: grid; gap: 12px; align-content: start; }
   .field { display: grid; gap: 6px; }
   .field-label { font-size: 13px; font-weight: 600; color: var(--muted); }
@@ -427,13 +427,6 @@
           </div>
 
           <div class="controls-col">
-            <label class="field lamps-field">
-              <span class="field-label">Светильники в помещении, шт</span>
-              <span class="input-row">
-                <input id="lampCount" type="text" inputmode="numeric" autocomplete="off" placeholder="например 10">
-                <span class="unit-suffix">шт</span>
-              </span>
-            </label>
             <div id="rectPanel" class="panel">
               <label class="field">
                 <span class="field-label">Ширина</span>
@@ -462,6 +455,13 @@
               <p class="field-hint" id="drawHint"></p>
               <div id="wallList" class="wall-list"></div>
             </div>
+            <label class="field lamps-field">
+              <span class="field-label">Светильники в помещении, шт</span>
+              <span class="input-row">
+                <input id="lampCount" type="text" inputmode="numeric" autocomplete="off" placeholder="например 10">
+                <span class="unit-suffix">шт</span>
+              </span>
+            </label>
           </div>
         </div>
       </div>
@@ -508,6 +508,7 @@
   let activeOrderId = null; // открытый заказ (не сохраняется: при запуске показываем список)
   let drawing = null;   // { points: [{x,y}] } пока идёт рисование
   let drawTf = null;    // фиксированный масштаб на время рисования
+  let dragging = false; // палец/кнопка мыши зажаты во время рисования
   let previewPt = null; // текущая точка под курсором
   let lastTf = null;    // последнее преобразование мир -> экран
   let inlineEdit = null; // открытый редактор размера на чертеже
@@ -819,11 +820,12 @@
     const last = pts[pts.length - 1];
     const dx = p.x - last.x, dy = p.y - last.y;
     let len = Math.hypot(dx, dy);
-    if (len < 1e-9) return { x: last.x, y: last.y };
+    if (len < 0.08) return { x: last.x, y: last.y };
     let ang = Math.atan2(dy, dx) * 180 / Math.PI;
     const near = Math.round(ang / 45) * 45;
     if (Math.abs(ang - near) <= 7) ang = near;
-    len = Math.max(SNAP, Math.round(len / SNAP) * SNAP);
+    len = Math.round(len / SNAP) * SNAP;
+    if (len < 0.05) return { x: last.x, y: last.y };
     const rad = ang * Math.PI / 180;
     return { x: last.x + Math.cos(rad) * len, y: last.y + Math.sin(rad) * len };
   }
@@ -1234,7 +1236,7 @@
     const hint = $('drawHint');
     hint.classList.remove('hint-error');
     hint.textContent = active
-      ? 'Кликайте по полю: углы любые, рядом с 45°/90° направление само выравнивается. Чтобы замкнуть, кликните по первой точке или нажмите «Замкнуть».'
+      ? 'Можно кликать по точкам или вести линию пальцем: нажмите, ведите и отпустите. Углы любые, рядом с 45°/90° направление выравнивается. Чтобы замкнуть, подведите конец к первой точке или нажмите «Замкнуть».'
       : 'Нарисуйте примерный контур помещения, затем укажите точные длины и углы стен.';
     $('plan').classList.toggle('drawing', active);
   }
@@ -1674,31 +1676,56 @@
     if (!drawing) return;
     e.preventDefault();
     const pts = drawing.points;
-    const w = screenToWorld(svgPoint(e));
-    const p = computePreview(w, pts);
-    if (p.closing) {
-      if (pts.length >= 3) finishDrawing();
+    if (!pts.length) {
+      pts.push(snapToGrid(screenToWorld(svgPoint(e))));
+      previewPt = null;
+      updateDrawControls();
+      renderPlan();
       return;
     }
-    if (pts.length) {
-      const last = pts[pts.length - 1];
-      if (Math.abs(p.x - last.x) < 0.05 && Math.abs(p.y - last.y) < 0.05) return;
-    }
-    pts.push(p);
-    previewPt = null;
-    updateDrawControls();
+    dragging = true;
+    try { $('plan').setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    previewPt = computePreview(screenToWorld(svgPoint(e)), pts);
     renderPlan();
   });
 
   $('plan').addEventListener('pointermove', e => {
     if (!drawing) return;
-    const w = screenToWorld(svgPoint(e));
-    previewPt = computePreview(w, drawing.points);
+    const pts = drawing.points;
+    if (!pts.length) return;
+    previewPt = computePreview(screenToWorld(svgPoint(e)), pts);
+    renderPlan();
+  });
+
+  // отпустили палец/кнопку мыши — отрезок фиксируется
+  $('plan').addEventListener('pointerup', e => {
+    if (!drawing) return;
+    dragging = false;
+    const pts = drawing.points;
+    if (!pts.length) return;
+    const p = computePreview(screenToWorld(svgPoint(e)), pts);
+    previewPt = null;
+    if (p.closing) {
+      if (pts.length >= 3) finishDrawing();
+      else renderPlan();
+      return;
+    }
+    const last = pts[pts.length - 1];
+    if (Math.abs(p.x - last.x) < 0.05 && Math.abs(p.y - last.y) < 0.05) { renderPlan(); return; }
+    pts.push(p);
+    updateDrawControls();
+    renderPlan();
+  });
+
+  $('plan').addEventListener('pointercancel', () => {
+    dragging = false;
+    if (!drawing) return;
+    previewPt = null;
     renderPlan();
   });
 
   $('plan').addEventListener('pointerleave', () => {
-    if (!drawing) return;
+    if (!drawing || dragging) return;
     previewPt = null;
     renderPlan();
   });
