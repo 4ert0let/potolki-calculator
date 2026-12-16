@@ -159,11 +159,19 @@
     display: grid; grid-template-columns: minmax(0, 1fr) 100px 160px 130px;
     gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px;
   }
-  .price-row:not(.price-head):not(.price-discount):nth-child(even) { background: #f7fafd; }
+  .price-row:not(.price-head):not(.price-discount):not(.price-group):nth-child(even) { background: #f7fafd; }
+  .price-row.price-group { padding-top: 16px; background: transparent; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .price-row.price-discount { border-top: 1px dashed var(--line); border-radius: 0; margin-top: 4px; padding-top: 10px; }
   .price-head { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .price-name { font-size: 14px; font-weight: 600; }
   .price-qty { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .price-qty .qty-input {
+    width: 100%; min-width: 0; font: inherit; font-size: 14px; font-weight: 600;
+    padding: 7px 9px; border-radius: 9px; border: 1px solid var(--line);
+    font-variant-numeric: tabular-nums; text-align: right; color: var(--ink); background: #fff;
+  }
+  .price-qty .qty-input:focus { outline: 2px solid rgba(14,125,224,.25); border-color: var(--accent); }
+  .price-qty .qty-input.invalid { border-color: var(--danger); background: var(--danger-soft); }
   .price-price { display: flex; align-items: center; gap: 6px; }
   .price-price input {
     width: 100%; min-width: 0; font: inherit; font-size: 15px; font-weight: 600;
@@ -495,6 +503,20 @@
     { key: 'lamp', name: 'Светильник', unit: 'шт' },
     { key: 'lampInstall', name: 'Монтаж светильника', unit: 'шт' },
     { key: 'corners', name: 'Угловые элементы (больше 4-х)', unit: 'шт' },
+    { key: 'fan', name: 'Вытяжка', unit: 'шт', manual: true },
+    { key: 'fanMag', name: 'Магнитная вытяжка + вентиляция (с монтажом)', unit: 'шт', manual: true },
+    { key: 'cornice', name: 'Монтаж карниза ПК-14 ПВХ', unit: 'м.п.', manual: true },
+    { key: 'spots', name: 'Монтаж спотов', unit: 'шт', manual: true },
+    { key: 'psu', name: 'Блок питания для светодиодной ленты', unit: 'шт', manual: true },
+    { key: 'chandelier', name: 'Монтаж закладной под люстру', unit: 'шт', manual: true },
+    { key: 'niche', name: 'Монтаж ниши БП-40', unit: 'м.п.', manual: true },
+    { key: 'strip', name: 'Светодиодная лента', unit: 'м.п.', manual: true },
+    { key: 'lightLine', name: 'Монтаж световой линии', unit: 'м.п.', manual: true },
+    { key: 'stripInstall', name: 'Монтаж светодиодной ленты', unit: 'м.п.', manual: true },
+    { key: 'corniceInstall', name: 'Монтаж закладной под карниз с установкой карниза', unit: 'м.п.', manual: true },
+    { key: 'magneticTrack', name: 'Монтаж магнитного трека', unit: 'м.п.', manual: true },
+    { key: 'cleanInstall', name: 'Чистый монтаж', unit: 'шт', manual: true },
+    { key: 'tileInstall', name: 'Монтаж в плитку', unit: 'м.п.', manual: true },
   ];
 
   const $ = id => document.getElementById(id);
@@ -559,6 +581,15 @@
     return out;
   }
 
+  // количества для позиций, которые вводятся вручную
+  function normalizeQty(q) {
+    const out = {};
+    PRICE_POSITIONS.forEach(pos => {
+      if (pos.manual) out[pos.key] = Math.max(0, Number(q && q[pos.key]) || 0);
+    });
+    return out;
+  }
+
   function normalizeDiscount(d) {
     d = d || {};
     return {
@@ -574,6 +605,7 @@
       name: String(o.name || 'Заказ'),
       createdAt: Number(o.createdAt) || 0,
       prices: normalizePrices(o.prices),
+      qty: normalizeQty(o.qty),
       discount: normalizeDiscount(o.discount),
       rooms: (Array.isArray(o.rooms) ? o.rooms : []).map(normalizeRoom).filter(Boolean),
     };
@@ -900,6 +932,7 @@
       name: 'Заказ ' + n,
       createdAt: Date.now(),
       prices: src ? { ...src.prices } : emptyPrices(),
+      qty: normalizeQty(null),
       discount: { v: 0, unit: 'rub' },
       rooms: [],
     };
@@ -1286,17 +1319,23 @@
   }
 
   function buildPriceRows() {
-    $('priceRows').innerHTML =
-      '<div class="price-row price-head"><div>Позиция</div><div class="price-qty">Кол-во</div><div>Цена</div><div class="price-sum">Сумма</div></div>' +
-      PRICE_POSITIONS.map(p =>
-        '<div class="price-row">' +
-          '<div class="price-name">' + p.name + '</div>' +
-          '<div class="price-qty" data-qty="' + p.key + '">0 ' + p.unit + '</div>' +
-          '<label class="price-price"><input class="price-input" data-key="' + p.key + '" type="text" inputmode="decimal" autocomplete="off" placeholder="0"><span class="price-unit">₽/' + p.unit + '</span></label>' +
-          '<div class="price-sum" data-sum="' + p.key + '">0 ₽</div>' +
-        '</div>'
-      ).join('') +
-      '<div class="price-row price-discount">' +
+    let html = '<div class="price-row price-head"><div>Позиция</div><div class="price-qty">Кол-во</div><div>Цена</div><div class="price-sum">Сумма</div></div>';
+    let manualHead = false;
+    PRICE_POSITIONS.forEach(p => {
+      if (p.manual && !manualHead) {
+        manualHead = true;
+        html += '<div class="price-row price-group"><div>Дополнительные работы</div><div></div><div></div><div></div></div>';
+      }
+      html += '<div class="price-row">' +
+        '<div class="price-name">' + p.name + '</div>' +
+        (p.manual
+          ? '<div class="price-qty"><input class="qty-input" data-key="' + p.key + '" type="text" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Количество: ' + p.name + '"></div>'
+          : '<div class="price-qty" data-qty="' + p.key + '">0 ' + p.unit + '</div>') +
+        '<label class="price-price"><input class="price-input" data-key="' + p.key + '" type="text" inputmode="decimal" autocomplete="off" placeholder="0"><span class="price-unit">₽/' + p.unit + '</span></label>' +
+        '<div class="price-sum" data-sum="' + p.key + '">0 ₽</div>' +
+      '</div>';
+    });
+    html += '<div class="price-row price-discount">' +
         '<div class="price-name">Скидка</div>' +
         '<div class="price-qty"></div>' +
         '<label class="price-price">' +
@@ -1305,6 +1344,17 @@
         '</label>' +
         '<div class="price-sum" id="discountSum">0 ₽</div>' +
       '</div>';
+    $('priceRows').innerHTML = html;
+  }
+
+  // Количество по позиции: основные считаются по чертежу, дополнительные вводятся вручную
+  function positionQty(order, p, s) {
+    if (p.manual) return (order.qty && order.qty[p.key]) || 0;
+    if (p.key === 'canvas') return s.area;
+    if (p.key === 'insert' || p.key === 'baguette') return s.perim;
+    if (p.key === 'lamp' || p.key === 'lampInstall') return s.lamps;
+    if (p.key === 'corners') return s.extraCorners;
+    return 0;
   }
 
   function discountAmount(order, subtotal) {
@@ -1317,24 +1367,16 @@
   function updatePriceSums() {
     const order = activeOrder();
     if (!order) return;
-    const t = orderSummary(order);
-    const qty = {
-      canvas: { v: t.area, unit: 'м²' },
-      insert: { v: t.perim, unit: 'м' },
-      baguette: { v: t.perim, unit: 'м' },
-      lamp: { v: t.lamps, unit: 'шт' },
-      lampInstall: { v: t.lamps, unit: 'шт' },
-      corners: { v: t.extraCorners, unit: 'шт' },
-    };
+    const s = orderSummary(order);
     let subtotal = 0;
     PRICE_POSITIONS.forEach(p => {
-      const q = qty[p.key];
+      const q = positionQty(order, p, s);
       const price = order.prices[p.key] || 0;
-      subtotal += q.v * price;
+      subtotal += q * price;
       const qtyEl = document.querySelector('[data-qty="' + p.key + '"]');
       const sumEl = document.querySelector('[data-sum="' + p.key + '"]');
-      if (qtyEl) qtyEl.textContent = (p.unit === 'шт' ? String(Math.round(q.v)) : fmtNum(q.v)) + ' ' + p.unit;
-      if (sumEl) sumEl.textContent = fmtMoney(q.v * price);
+      if (qtyEl) qtyEl.textContent = (p.unit === 'шт' ? String(Math.round(q)) : fmtNum(q)) + ' ' + p.unit;
+      if (sumEl) sumEl.textContent = fmtMoney(q * price);
     });
     const disc = discountAmount(order, subtotal);
     const discEl = $('discountSum');
@@ -1348,6 +1390,11 @@
     document.querySelectorAll('.price-input').forEach(inp => {
       if (document.activeElement === inp) return;
       inp.value = fmtPriceInput(order.prices[inp.dataset.key] || 0);
+    });
+    document.querySelectorAll('.qty-input').forEach(inp => {
+      if (document.activeElement === inp) return;
+      const v = (order.qty && order.qty[inp.dataset.key]) || 0;
+      inp.value = v > 0 ? String(Math.round(v * 100) / 100).replace('.', ',') : '';
     });
     const d = order.discount || { v: 0, unit: 'rub' };
     const dInp = $('discountInput'), dUnit = $('discountUnit');
@@ -1943,10 +1990,6 @@
 
   function exportOrderExcel(order) {
     const s = orderSummary(order);
-    const qty = {
-      canvas: s.area, insert: s.perim, baguette: s.perim,
-      lamp: s.lamps, lampInstall: s.lamps, corners: s.extraCorners,
-    };
     const rows = [];
     const head = t => ({ t, st: 1 });
     rows.push([head('Смета на натяжной потолок')]);
@@ -1955,13 +1998,19 @@
     rows.push([]);
     rows.push([head('Позиция'), head('Кол-во'), head('Ед.'), head('Цена, ₽'), head('Сумма, ₽')]);
     let subtotal = 0;
+    let manualHead = false;
     PRICE_POSITIONS.forEach(p => {
+      if (p.manual && !manualHead) {
+        manualHead = true;
+        rows.push([head('Дополнительные работы')]);
+      }
+      const q = positionQty(order, p, s);
       const price = order.prices[p.key] || 0;
-      const sum = qty[p.key] * price;
+      const sum = q * price;
       subtotal += sum;
       rows.push([
         { t: p.name },
-        { n: round2(qty[p.key]), st: 2 },
+        { n: round2(q), st: 2 },
         { t: p.unit },
         { n: round2(price), st: 2 },
         { n: round2(sum), st: 2 },
@@ -2037,10 +2086,26 @@
   $('priceClose').addEventListener('click', () => { $('priceCard').hidden = true; });
 
   $('priceRows').addEventListener('input', e => {
-    const inp = e.target.closest('.price-input');
-    if (!inp) return;
     const order = activeOrder();
     if (!order) return;
+    const qtyInp = e.target.closest('.qty-input');
+    if (qtyInp) {
+      const raw = qtyInp.value.trim();
+      if (!raw) {
+        qtyInp.classList.remove('invalid');
+        order.qty[qtyInp.dataset.key] = 0;
+      } else {
+        const v = parseNum(raw);
+        if (v == null) { qtyInp.classList.add('invalid'); return; }
+        qtyInp.classList.remove('invalid');
+        order.qty[qtyInp.dataset.key] = v;
+      }
+      updatePriceSums();
+      saveState();
+      return;
+    }
+    const inp = e.target.closest('.price-input');
+    if (!inp) return;
     const raw = inp.value.trim();
     if (!raw) {
       inp.classList.remove('invalid');
@@ -2056,10 +2121,17 @@
   });
 
   $('priceRows').addEventListener('focusout', e => {
-    const inp = e.target.closest('.price-input');
-    if (!inp) return;
     const order = activeOrder();
     if (!order) return;
+    const qtyInp = e.target.closest('.qty-input');
+    if (qtyInp) {
+      const v = (order.qty && order.qty[qtyInp.dataset.key]) || 0;
+      qtyInp.value = v > 0 ? String(Math.round(v * 100) / 100).replace('.', ',') : '';
+      qtyInp.classList.remove('invalid');
+      return;
+    }
+    const inp = e.target.closest('.price-input');
+    if (!inp) return;
     inp.value = fmtPriceInput(order.prices[inp.dataset.key] || 0);
     inp.classList.remove('invalid');
   });
