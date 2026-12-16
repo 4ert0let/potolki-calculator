@@ -159,8 +159,7 @@
     display: grid; grid-template-columns: minmax(0, 1fr) 100px 160px 130px;
     gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px;
   }
-  .price-row:not(.price-head):not(.price-discount):not(.price-group):nth-child(even) { background: #f7fafd; }
-  .price-row.price-group { padding-top: 16px; background: transparent; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .price-row:not(.price-head):not(.price-discount):nth-child(even) { background: #f7fafd; }
   .price-row.price-discount { border-top: 1px dashed var(--line); border-radius: 0; margin-top: 4px; padding-top: 10px; }
   .price-head { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .price-name { font-size: 14px; font-weight: 600; }
@@ -172,6 +171,27 @@
   }
   .price-qty .qty-input:focus { outline: 2px solid rgba(14,125,224,.25); border-color: var(--accent); }
   .price-qty .qty-input.invalid { border-color: var(--danger); background: var(--danger-soft); }
+  .price-qty .custom-qty {
+    width: 100%; min-width: 0; font: inherit; font-size: 14px; font-weight: 600;
+    padding: 7px 9px; border-radius: 9px; border: 1px solid var(--line);
+    font-variant-numeric: tabular-nums; text-align: right; color: var(--ink); background: #fff;
+  }
+  .price-qty .custom-qty:focus { outline: 2px solid rgba(14,125,224,.25); border-color: var(--accent); }
+  .price-qty .custom-qty.invalid { border-color: var(--danger); background: var(--danger-soft); }
+  .custom-name-cell { display: flex; align-items: center; gap: 6px; }
+  .price-row input.custom-name {
+    flex: 1; min-width: 0; font: inherit; font-size: 14px; font-weight: 500;
+    padding: 7px 9px; border-radius: 9px; border: 1px solid var(--line);
+    color: var(--ink); background: #fff;
+  }
+  .price-row input.custom-name:focus { outline: 2px solid rgba(14,125,224,.25); border-color: var(--accent); }
+  .custom-del {
+    flex: none; width: 26px; height: 26px; padding: 0; border-radius: 7px;
+    border: 1px solid var(--line); background: #fff; color: var(--muted);
+    font-size: 16px; line-height: 1; cursor: pointer;
+  }
+  .custom-del:hover { background: var(--danger-soft); color: var(--danger); border-color: #f3c8bd; }
+  .price-price select.custom-unit { flex: none; padding: 8px 2px; }
   .price-price { display: flex; align-items: center; gap: 6px; }
   .price-price input {
     width: 100%; min-width: 0; font: inherit; font-size: 15px; font-weight: 600;
@@ -388,6 +408,7 @@
     <div class="card-head">
       <h2>Стоимость работы</h2>
       <div class="price-actions">
+        <button id="addCustom" class="btn btn-sm" type="button">+ Позиция</button>
         <button id="exportXlsx" class="btn btn-sm" type="button">Смета в Excel</button>
         <button id="priceClose" class="btn btn-ghost btn-sm" type="button">Скрыть</button>
       </div>
@@ -590,6 +611,21 @@
     return out;
   }
 
+  // свои позиции, добавленные в заказе вручную
+  function normalizeCustom(arr) {
+    const units = ['шт', 'м.п.', 'м', 'м²'];
+    return (Array.isArray(arr) ? arr : []).map((c, i) => {
+      if (!c || typeof c !== 'object') return null;
+      return {
+        id: String(c.id || ('c' + i)),
+        name: String(c.name || ''),
+        unit: units.includes(c.unit) ? c.unit : 'шт',
+        qty: Math.max(0, Number(c.qty) || 0),
+        price: Math.max(0, Number(c.price) || 0),
+      };
+    }).filter(Boolean);
+  }
+
   function normalizeDiscount(d) {
     d = d || {};
     return {
@@ -606,6 +642,7 @@
       createdAt: Number(o.createdAt) || 0,
       prices: normalizePrices(o.prices),
       qty: normalizeQty(o.qty),
+      custom: normalizeCustom(o.custom),
       discount: normalizeDiscount(o.discount),
       rooms: (Array.isArray(o.rooms) ? o.rooms : []).map(normalizeRoom).filter(Boolean),
     };
@@ -933,6 +970,7 @@
       createdAt: Date.now(),
       prices: src ? { ...src.prices } : emptyPrices(),
       qty: normalizeQty(null),
+      custom: [],
       discount: { v: 0, unit: 'rub' },
       rooms: [],
     };
@@ -1318,14 +1356,11 @@
     return String(Math.round(v * 100) / 100).replace('.', ',');
   }
 
-  function buildPriceRows() {
+  function renderPriceRows() {
+    const order = activeOrder();
+    if (!order) return;
     let html = '<div class="price-row price-head"><div>Позиция</div><div class="price-qty">Кол-во</div><div>Цена</div><div class="price-sum">Сумма</div></div>';
-    let manualHead = false;
     PRICE_POSITIONS.forEach(p => {
-      if (p.manual && !manualHead) {
-        manualHead = true;
-        html += '<div class="price-row price-group"><div>Дополнительные работы</div><div></div><div></div><div></div></div>';
-      }
       html += '<div class="price-row">' +
         '<div class="price-name">' + p.name + '</div>' +
         (p.manual
@@ -1333,6 +1368,22 @@
           : '<div class="price-qty" data-qty="' + p.key + '">0 ' + p.unit + '</div>') +
         '<label class="price-price"><input class="price-input" data-key="' + p.key + '" type="text" inputmode="decimal" autocomplete="off" placeholder="0"><span class="price-unit">₽/' + p.unit + '</span></label>' +
         '<div class="price-sum" data-sum="' + p.key + '">0 ₽</div>' +
+      '</div>';
+    });
+    order.custom.forEach(c => {
+      html += '<div class="price-row price-custom" data-cid="' + c.id + '">' +
+        '<div class="price-name custom-name-cell">' +
+          '<input class="custom-name" data-cid="' + c.id + '" type="text" autocomplete="off" value="' + escapeHtml(c.name) + '" placeholder="Название работы" aria-label="Название позиции">' +
+          '<button class="custom-del" data-cid="' + c.id + '" type="button" title="Удалить позицию" aria-label="Удалить позицию">×</button>' +
+        '</div>' +
+        '<div class="price-qty"><input class="custom-qty" data-cid="' + c.id + '" type="text" inputmode="decimal" autocomplete="off" value="' + fmtPriceInput(c.qty) + '" placeholder="0" aria-label="Количество"></div>' +
+        '<label class="price-price">' +
+          '<input class="custom-price" data-cid="' + c.id + '" type="text" inputmode="decimal" autocomplete="off" value="' + fmtPriceInput(c.price) + '" placeholder="0" aria-label="Цена">' +
+          '<select class="custom-unit" data-cid="' + c.id + '" aria-label="Единица измерения">' +
+            ['шт', 'м.п.', 'м', 'м²'].map(u => '<option value="' + u + '"' + (u === c.unit ? ' selected' : '') + '>' + u + '</option>').join('') +
+          '</select>' +
+        '</label>' +
+        '<div class="price-sum" data-csum="' + c.id + '">0 ₽</div>' +
       '</div>';
     });
     html += '<div class="price-row price-discount">' +
@@ -1378,6 +1429,12 @@
       if (qtyEl) qtyEl.textContent = (p.unit === 'шт' ? String(Math.round(q)) : fmtNum(q)) + ' ' + p.unit;
       if (sumEl) sumEl.textContent = fmtMoney(q * price);
     });
+    (order.custom || []).forEach(c => {
+      const sum = (c.qty || 0) * (c.price || 0);
+      subtotal += sum;
+      const sumEl = document.querySelector('[data-csum="' + c.id + '"]');
+      if (sumEl) sumEl.textContent = fmtMoney(sum);
+    });
     const disc = discountAmount(order, subtotal);
     const discEl = $('discountSum');
     if (discEl) discEl.textContent = disc > 0 ? '−' + fmtMoney(disc) : '0 ₽';
@@ -1416,6 +1473,7 @@
     renderRooms();
     renderEditor();
     renderTotals();
+    renderPriceRows();
     renderPrice();
   }
 
@@ -1785,7 +1843,6 @@
   });
 
   /* ==================== события ==================== */
-  buildPriceRows();
 
   $('newOrder').addEventListener('click', createOrder);
   $('backToOrders').addEventListener('click', closeOrder);
@@ -1998,12 +2055,7 @@
     rows.push([]);
     rows.push([head('Позиция'), head('Кол-во'), head('Ед.'), head('Цена, ₽'), head('Сумма, ₽')]);
     let subtotal = 0;
-    let manualHead = false;
     PRICE_POSITIONS.forEach(p => {
-      if (p.manual && !manualHead) {
-        manualHead = true;
-        rows.push([head('Дополнительные работы')]);
-      }
       const q = positionQty(order, p, s);
       const price = order.prices[p.key] || 0;
       const sum = q * price;
@@ -2013,6 +2065,17 @@
         { n: round2(q), st: 2 },
         { t: p.unit },
         { n: round2(price), st: 2 },
+        { n: round2(sum), st: 2 },
+      ]);
+    });
+    (order.custom || []).forEach(c => {
+      const sum = (c.qty || 0) * (c.price || 0);
+      subtotal += sum;
+      rows.push([
+        { t: c.name || 'Позиция' },
+        { n: round2(c.qty || 0), st: 2 },
+        { t: c.unit },
+        { n: round2(c.price || 0), st: 2 },
         { n: round2(sum), st: 2 },
       ]);
     });
@@ -2088,6 +2151,62 @@
   $('priceRows').addEventListener('input', e => {
     const order = activeOrder();
     if (!order) return;
+
+    const cName = e.target.closest('.custom-name');
+    if (cName) {
+      const c = (order.custom || []).find(x => x.id === cName.dataset.cid);
+      if (c) { c.name = cName.value; saveState(); }
+      return;
+    }
+    const cQty = e.target.closest('.custom-qty');
+    if (cQty) {
+      const c = (order.custom || []).find(x => x.id === cQty.dataset.cid);
+      if (!c) return;
+      const raw = cQty.value.trim();
+      if (!raw) { cQty.classList.remove('invalid'); c.qty = 0; }
+      else {
+        const v = parseNum(raw);
+        if (v == null) { cQty.classList.add('invalid'); return; }
+        cQty.classList.remove('invalid');
+        c.qty = v;
+      }
+      updatePriceSums();
+      saveState();
+      return;
+    }
+    const cPrice = e.target.closest('.custom-price');
+    if (cPrice) {
+      const c = (order.custom || []).find(x => x.id === cPrice.dataset.cid);
+      if (!c) return;
+      const raw = cPrice.value.trim();
+      if (!raw) { cPrice.classList.remove('invalid'); c.price = 0; }
+      else {
+        const v = parseNum(raw);
+        if (v == null) { cPrice.classList.add('invalid'); return; }
+        cPrice.classList.remove('invalid');
+        c.price = v;
+      }
+      updatePriceSums();
+      saveState();
+      return;
+    }
+    const discInp = e.target.closest('.discount-input');
+    if (discInp) {
+      const raw = discInp.value.trim();
+      if (!raw) {
+        discInp.classList.remove('invalid');
+        order.discount.v = 0;
+      } else {
+        const v = parseNum(raw);
+        if (v == null) { discInp.classList.add('invalid'); return; }
+        discInp.classList.remove('invalid');
+        order.discount.v = v;
+      }
+      updatePriceSums();
+      saveState();
+      return;
+    }
+
     const qtyInp = e.target.closest('.qty-input');
     if (qtyInp) {
       const raw = qtyInp.value.trim();
@@ -2123,6 +2242,26 @@
   $('priceRows').addEventListener('focusout', e => {
     const order = activeOrder();
     if (!order) return;
+    const cQty = e.target.closest('.custom-qty');
+    if (cQty) {
+      const c = (order.custom || []).find(x => x.id === cQty.dataset.cid);
+      cQty.value = c ? fmtPriceInput(c.qty) : '';
+      cQty.classList.remove('invalid');
+      return;
+    }
+    const cPrice = e.target.closest('.custom-price');
+    if (cPrice) {
+      const c = (order.custom || []).find(x => x.id === cPrice.dataset.cid);
+      cPrice.value = c ? fmtPriceInput(c.price) : '';
+      cPrice.classList.remove('invalid');
+      return;
+    }
+    const discInp = e.target.closest('.discount-input');
+    if (discInp) {
+      discInp.value = fmtPriceInput(order.discount.v);
+      discInp.classList.remove('invalid');
+      return;
+    }
     const qtyInp = e.target.closest('.qty-input');
     if (qtyInp) {
       const v = (order.qty && order.qty[qtyInp.dataset.key]) || 0;
@@ -2136,34 +2275,46 @@
     inp.classList.remove('invalid');
   });
 
-  $('discountInput').addEventListener('input', e => {
+  $('priceRows').addEventListener('change', e => {
     const order = activeOrder();
     if (!order) return;
-    const raw = e.target.value.trim();
-    if (!raw) {
-      e.target.classList.remove('invalid');
-      order.discount.v = 0;
-    } else {
-      const v = parseNum(raw);
-      if (v == null) { e.target.classList.add('invalid'); return; }
-      e.target.classList.remove('invalid');
-      order.discount.v = v;
+    const discSel = e.target.closest('.discount-unit');
+    if (discSel) {
+      order.discount.unit = discSel.value === 'pct' ? 'pct' : 'rub';
+      updatePriceSums();
+      saveState();
+      return;
     }
+    const sel = e.target.closest('.custom-unit');
+    if (!sel) return;
+    const c = (order.custom || []).find(x => x.id === sel.dataset.cid);
+    if (!c) return;
+    c.unit = sel.value;
     updatePriceSums();
     saveState();
   });
-  $('discountInput').addEventListener('focusout', e => {
+
+  $('priceRows').addEventListener('click', e => {
+    const del = e.target.closest('.custom-del');
+    if (!del) return;
     const order = activeOrder();
     if (!order) return;
-    e.target.value = fmtPriceInput(order.discount.v);
-    e.target.classList.remove('invalid');
-  });
-  $('discountUnit').addEventListener('change', e => {
-    const order = activeOrder();
-    if (!order) return;
-    order.discount.unit = e.target.value === 'pct' ? 'pct' : 'rub';
-    updatePriceSums();
+    order.custom = order.custom.filter(c => c.id !== del.dataset.cid);
     saveState();
+    renderPriceRows();
+    renderPrice();
+  });
+
+  $('addCustom').addEventListener('click', () => {
+    const order = activeOrder();
+    if (!order) return;
+    order.custom.push({ id: newId('c'), name: '', unit: 'шт', qty: 0, price: 0 });
+    saveState();
+    renderPriceRows();
+    renderPrice();
+    const names = document.querySelectorAll('.custom-name');
+    const last = names[names.length - 1];
+    if (last) last.focus();
   });
 
   $('addRoom').addEventListener('click', addRoom);
