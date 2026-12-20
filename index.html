@@ -1983,6 +1983,10 @@
   function cellXml(ref, cell) {
     if (!cell) return '';
     const st = cell.st || 0;
+    if (cell.f) {
+      // формула + кэшированное значение, чтобы Excel показал результат сразу
+      return '<c r="' + ref + '" s="' + st + '"><f>' + xmlEscape(cell.f) + '</f><v>' + (typeof cell.n === 'number' ? cell.n : 0) + '</v></c>';
+    }
     if (typeof cell.n === 'number') {
       return '<c r="' + ref + '" s="' + st + '"><v>' + cell.n + '</v></c>';
     }
@@ -2024,7 +2028,8 @@
 
   const XLSX_WORKBOOK = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-    '<sheets><sheet name="Смета" sheetId="1" r:id="rId1"/></sheets></workbook>';
+    '<sheets><sheet name="Смета" sheetId="1" r:id="rId1"/></sheets>' +
+    '<calcPr calcId="0" fullCalcOnLoad="1"/></workbook>';
 
   const XLSX_WB_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
@@ -2054,34 +2059,41 @@
     rows.push([{ t: 'Дата: ' + new Date().toLocaleDateString('ru-RU') }]);
     rows.push([]);
     rows.push([head('Позиция'), head('Кол-во'), head('Ед.'), head('Цена, ₽'), head('Сумма, ₽')]);
+    const firstPosRow = rows.length + 1;
     let subtotal = 0;
     PRICE_POSITIONS.forEach(p => {
       const q = positionQty(order, p, s);
       const price = order.prices[p.key] || 0;
       const sum = q * price;
       subtotal += sum;
+      const rn = rows.length + 1;
       rows.push([
         { t: p.name },
         { n: round2(q), st: 2 },
         { t: p.unit },
         { n: round2(price), st: 2 },
-        { n: round2(sum), st: 2 },
+        { f: 'B' + rn + '*D' + rn, n: round2(sum), st: 2 },
       ]);
     });
     (order.custom || []).forEach(c => {
-      const sum = (c.qty || 0) * (c.price || 0);
+      const q = c.qty || 0, price = c.price || 0;
+      const sum = q * price;
       subtotal += sum;
+      const rn = rows.length + 1;
       rows.push([
         { t: c.name || 'Позиция' },
-        { n: round2(c.qty || 0), st: 2 },
+        { n: round2(q), st: 2 },
         { t: c.unit },
-        { n: round2(c.price || 0), st: 2 },
-        { n: round2(sum), st: 2 },
+        { n: round2(price), st: 2 },
+        { f: 'B' + rn + '*D' + rn, n: round2(sum), st: 2 },
       ]);
     });
+    const lastPosRow = rows.length;
     const disc = discountAmount(order, subtotal);
-    rows.push([{ t: 'Скидка' }, null, null, null, { n: -round2(disc), st: 2 }]);
-    rows.push([head('Итого'), null, null, null, { n: round2(subtotal - disc), st: 3 }]);
+    const discRow = rows.length + 1;
+    rows.push([{ t: 'Скидка' }, null, null, null, { n: disc > 0 ? -round2(disc) : 0, st: 2 }]);
+    rows.push([head('Итого'), null, null, null,
+      { f: 'SUM(E' + firstPosRow + ':E' + lastPosRow + ')+E' + discRow, n: round2(subtotal - disc), st: 3 }]);
     rows.push([]);
     rows.push([head('Помещения')]);
     rows.push([head('Название'), head('Тип'), head('Площадь, м²'), head('Периметр, м'), head('Светильники, шт'), head('Углы сверх 4')]);
