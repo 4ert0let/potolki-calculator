@@ -2061,38 +2061,31 @@
     rows.push([head('Позиция'), head('Кол-во'), head('Ед.'), head('Цена, ₽'), head('Сумма, ₽')]);
     const firstPosRow = rows.length + 1;
     let subtotal = 0;
-    PRICE_POSITIONS.forEach(p => {
-      const q = positionQty(order, p, s);
-      const price = order.prices[p.key] || 0;
+    let sumRows = 0;
+    // в смету идёт позиция, у которой заполнена цена или количество
+    const addPosition = (name, q, unit, price) => {
       const sum = q * price;
       subtotal += sum;
+      if (!(q > 0) && !(price > 0)) return;
       const rn = rows.length + 1;
+      sumRows++;
       rows.push([
-        { t: p.name },
+        { t: name },
         { n: round2(q), st: 2 },
-        { t: p.unit },
+        { t: unit },
         { n: round2(price), st: 2 },
         { f: 'B' + rn + '*D' + rn, n: round2(sum), st: 2 },
       ]);
-    });
-    (order.custom || []).forEach(c => {
-      const q = c.qty || 0, price = c.price || 0;
-      const sum = q * price;
-      subtotal += sum;
-      const rn = rows.length + 1;
-      rows.push([
-        { t: c.name || 'Позиция' },
-        { n: round2(q), st: 2 },
-        { t: c.unit },
-        { n: round2(price), st: 2 },
-        { f: 'B' + rn + '*D' + rn, n: round2(sum), st: 2 },
-      ]);
-    });
+    };
+    PRICE_POSITIONS.forEach(p => addPosition(p.name, positionQty(order, p, s), p.unit, order.prices[p.key] || 0));
+    (order.custom || []).forEach(c => addPosition(c.name || 'Позиция', c.qty || 0, c.unit, c.price || 0));
     const lastPosRow = rows.length;
     const disc = discountAmount(order, subtotal);
     const subtotalRow = rows.length + 1;
     rows.push([head('Подитог'), null, null, null,
-      { f: 'SUM(E' + firstPosRow + ':E' + lastPosRow + ')', n: round2(subtotal), st: 3 }]);
+      sumRows > 0
+        ? { f: 'SUM(E' + firstPosRow + ':E' + lastPosRow + ')', n: round2(subtotal), st: 3 }
+        : { n: round2(subtotal), st: 3 }]);
     const discRow = rows.length + 1;
     rows.push([{ t: 'Скидка' }, null, null, null, { n: round2(disc), st: 2 }]);
     rows.push([head('Итого'), null, null, null,
