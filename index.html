@@ -2090,10 +2090,13 @@
     });
     const lastPosRow = rows.length;
     const disc = discountAmount(order, subtotal);
+    const subtotalRow = rows.length + 1;
+    rows.push([head('Подитог'), null, null, null,
+      { f: 'SUM(E' + firstPosRow + ':E' + lastPosRow + ')', n: round2(subtotal), st: 3 }]);
     const discRow = rows.length + 1;
     rows.push([{ t: 'Скидка' }, null, null, null, { n: round2(disc), st: 2 }]);
     rows.push([head('Итого'), null, null, null,
-      { f: 'SUM(E' + firstPosRow + ':E' + lastPosRow + ')-E' + discRow, n: round2(subtotal - disc), st: 3 }]);
+      { f: 'E' + subtotalRow + '-E' + discRow, n: round2(subtotal - disc), st: 3 }]);
     rows.push([]);
     rows.push([head('Помещения')]);
     rows.push([head('Название'), head('Тип'), head('Площадь, м²'), head('Периметр, м'), head('Светильники, шт'), head('Углы сверх 4')]);
