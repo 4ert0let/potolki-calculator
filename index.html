@@ -2091,7 +2091,7 @@
     const lastPosRow = rows.length;
     const disc = discountAmount(order, subtotal);
     const discRow = rows.length + 1;
-    rows.push([{ t: 'Скидка (вычитается)' }, null, null, null, { n: round2(disc), st: 2 }]);
+    rows.push([{ t: 'Скидка' }, null, null, null, { n: round2(disc), st: 2 }]);
     rows.push([head('Итого'), null, null, null,
       { f: 'SUM(E' + firstPosRow + ':E' + lastPosRow + ')-E' + discRow, n: round2(subtotal - disc), st: 3 }]);
     rows.push([]);
